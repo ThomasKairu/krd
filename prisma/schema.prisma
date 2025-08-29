@@ -1,0 +1,486 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enable PostGIS extension
+generator postgis {
+  provider = "prisma-client-js"
+  output   = "../node_modules/.prisma/client"
+}
+
+enum Role {
+  VISITOR
+  VENDOR
+  STAFF
+  ADMIN
+}
+
+enum PropertyType {
+  APARTMENT
+  HOUSE
+  LAND
+  OFFICE
+  RETAIL
+  STUDENT
+  COMMERCIAL
+}
+
+enum PropertyStatus {
+  FOR_RENT
+  FOR_SALE
+  SOLD
+  RENTED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CLOSED
+  SPAM
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentProvider {
+  STRIPE
+  MPESA
+}
+
+enum PaymentPurpose {
+  SUBSCRIPTION
+  BOOST
+  BADGE
+  LEAD_CREDIT
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELLED
+  PAST_DUE
+  EXPIRED
+  TRIALING
+}
+
+enum KycStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+  EMBED
+}
+
+enum PlanInterval {
+  MONTH
+  YEAR
+}
+
+model User {
+  id                String    @id @default(cuid())
+  name              String?
+  email             String    @unique
+  phone             String?
+  role              Role      @default(VISITOR)
+  emailVerified     DateTime? @map("email_verified")
+  phoneVerified     DateTime? @map("phone_verified")
+  avatar            String?
+  bio               String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+  stripeCustomerId  String?   @unique @map("stripe_customer_id")
+
+  // Relations
+  accounts          Account[]
+  sessions          Session[]
+  ownedAgency       Agency?   @relation("AgencyOwner")
+  agentProfile      Agent?
+  subscriptions     Subscription[]
+  properties        Property[]
+  leads             Lead[]    @relation("LeadFromUser")
+  assignedLeads     Lead[]    @relation("AssignedAgent")
+  payments          Payment[]
+  favorites         Favorite[]
+  reviews           Review[]  @relation("Reviewer")
+  receivedReviews   Review[]  @relation("ReviewTarget")
+  contentPosts      Content[]
+  notifications     Notification[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String  @map("user_id")
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
+  expires      DateTime
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model Agency {
+  id          String    @id @default(cuid())
+  name        String
+  slug        String    @unique
+  logoUrl     String?   @map("logo_url")
+  ownerId     String    @unique @map("owner_id")
+  bio         String?
+  website     String?
+  phone       String?
+  email       String?
+  address     String?
+  social      Json?     // {facebook, twitter, linkedin, instagram}
+  verified    Boolean   @default(false)
+  locationId  String?   @map("location_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  owner       User      @relation("AgencyOwner", fields: [ownerId], references: [id])
+  location    Location? @relation(fields: [locationId], references: [id])
+  agents      Agent[]
+  properties  Property[]
+
+  @@map("agencies")
+}
+
+model Agent {
+  id        String    @id @default(cuid())
+  userId    String    @unique @map("user_id")
+  agencyId  String?   @map("agency_id")
+  verified  Boolean   @default(false)
+  kycStatus KycStatus @default(PENDING) @map("kyc_status")
+  licenseNumber String? @map("license_number")
+  specialties String[] // ["residential", "commercial", "land"]
+  yearsExperience Int? @map("years_experience")
+  languages String[] @default(["English", "Swahili"])
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agency    Agency?  @relation(fields: [agencyId], references: [id])
+
+  @@map("agents")
+}
+
+model Plan {
+  id           String       @id @default(cuid())
+  name         String       @unique
+  slug         String       @unique
+  description  String?
+  priceKes     Int          @map("price_kes") // in cents
+  priceUsd     Int          @map("price_usd") // in cents
+  listingLimit Int?         @map("listing_limit") // null = unlimited
+  features     String[]     // JSON array of features
+  interval     PlanInterval @default(MONTH)
+  isActive     Boolean      @default(true) @map("is_active")
+  sortOrder    Int          @default(0) @map("sort_order")
+  stripeProductId String?   @map("stripe_product_id")
+  stripePriceId   String?   @map("stripe_price_id")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  // Relations
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+model Subscription {
+  id                    String             @id @default(cuid())
+  vendorId              String             @map("vendor_id")
+  planId                String             @map("plan_id")
+  status                SubscriptionStatus @default(ACTIVE)
+  startAt               DateTime           @map("start_at")
+  endAt                 DateTime           @map("end_at")
+  renewalAt             DateTime?          @map("renewal_at")
+  provider              PaymentProvider
+  providerSubId         String?            @unique @map("provider_sub_id")
+  entitlementSnapshot   Json               @map("entitlement_snapshot") // Plan features at subscription time
+  cancelledAt           DateTime?          @map("cancelled_at")
+  createdAt             DateTime           @default(now()) @map("created_at")
+  updatedAt             DateTime           @updatedAt @map("updated_at")
+
+  // Relations
+  vendor User @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  plan   Plan @relation(fields: [planId], references: [id])
+
+  @@map("subscriptions")
+}
+
+model Location {
+  id           String  @id @default(cuid())
+  country      String  @default("Kenya")
+  admin1       String? // County
+  admin2       String? // Sub-county
+  city         String?
+  neighborhood String?
+  postalCode   String? @map("postal_code")
+  latitude     Float?
+  longitude    Float?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  // Relations
+  properties Property[]
+  agencies   Agency[]
+
+  @@map("locations")
+}
+
+model Property {
+  id          String         @id @default(cuid())
+  title       String
+  slug        String         @unique
+  type        PropertyType
+  status      PropertyStatus
+  price       Int            // in cents
+  currency    String         @default("KES")
+  bedrooms    Int?
+  bathrooms   Int?
+  sizeSqm     Float?         @map("size_sqm")
+  amenities   String[]       @default([])
+  yearBuilt   Int?           @map("year_built")
+  description String?
+  locationId  String         @map("location_id")
+  agencyId    String?        @map("agency_id")
+  vendorId    String         @map("vendor_id")
+  
+  // Geospatial data (PostGIS)
+  coordinates String?        // POINT(longitude latitude) - PostGIS geometry
+  
+  // SEO & Content
+  metaTitle       String?    @map("meta_title")
+  metaDescription String?    @map("meta_description")
+  
+  // Status & Verification
+  isVerified   Boolean @default(false) @map("is_verified")
+  isActive     Boolean @default(true) @map("is_active")
+  isFeatured   Boolean @default(false) @map("is_featured")
+  viewCount    Int     @default(0) @map("view_count")
+  
+  // Timestamps
+  featuredUntil DateTime? @map("featured_until")
+  boostedUntil  DateTime? @map("boosted_until")
+  publishedAt   DateTime? @map("published_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  location Location @relation(fields: [locationId], references: [id])
+  agency   Agency?  @relation(fields: [agencyId], references: [id])
+  vendor   User     @relation(fields: [vendorId], references: [id])
+  media    Media[]
+  leads    Lead[]
+  favorites Favorite[]
+  boosts   Boost[]
+
+  @@map("properties")
+}
+
+model Media {
+  id         String    @id @default(cuid())
+  propertyId String    @map("property_id")
+  kind       MediaKind
+  url        String
+  thumbnailUrl String? @map("thumbnail_url")
+  alt        String?
+  caption    String?
+  sortOrder  Int       @default(0) @map("sort_order")
+  metadata   Json?     // Image dimensions, video duration, etc.
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  // Relations
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@map("media")
+}
+
+model Lead {
+  id             String     @id @default(cuid())
+  propertyId     String     @map("property_id")
+  fromUserId     String?    @map("from_user_id")
+  name           String
+  email          String
+  phone          String?
+  message        String?
+  source         String     @default("website") // website, whatsapp, phone
+  status         LeadStatus @default(NEW)
+  assignedToId   String?    @map("assigned_to_id")
+  responseCount  Int        @default(0) @map("response_count")
+  lastResponseAt DateTime?  @map("last_response_at")
+  metadata       Json?      // UTM parameters, referrer, etc.
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  // Relations
+  property   Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  fromUser   User?    @relation("LeadFromUser", fields: [fromUserId], references: [id])
+  assignedTo User?    @relation("AssignedAgent", fields: [assignedToId], references: [id])
+
+  @@map("leads")
+}
+
+model Payment {
+  id          String         @id @default(cuid())
+  vendorId    String         @map("vendor_id")
+  amount      Int            // in cents
+  currency    String         @default("KES")
+  provider    PaymentProvider
+  providerRef String         @unique @map("provider_ref") // Stripe payment intent, M-Pesa transaction ID
+  status      PaymentStatus  @default(PENDING)
+  purpose     PaymentPurpose
+  metadata    Json?          // Additional payment data
+  receiptUrl  String?        @map("receipt_url")
+  failureReason String?      @map("failure_reason")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  // Relations
+  vendor User @relation(fields: [vendorId], references: [id])
+
+  @@map("payments")
+}
+
+model Boost {
+  id         String   @id @default(cuid())
+  propertyId String   @map("property_id")
+  startAt    DateTime @map("start_at")
+  endAt      DateTime @map("end_at")
+  amount     Int      // Cost in cents
+  currency   String   @default("KES")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@map("boosts")
+}
+
+model Favorite {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  propertyId String   @map("property_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, propertyId])
+  @@map("favorites")
+}
+
+model Review {
+  id         String   @id @default(cuid())
+  reviewerId String   @map("reviewer_id")
+  targetId   String   @map("target_id") // Agent or Agency ID
+  rating     Int      // 1-5
+  comment    String?
+  status     String   @default("published") // published, hidden, pending
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  reviewer User @relation("Reviewer", fields: [reviewerId], references: [id])
+  target   User @relation("ReviewTarget", fields: [targetId], references: [id])
+
+  @@map("reviews")
+}
+
+model Content {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  title       String
+  excerpt     String?
+  body        String
+  status      String    @default("published") // draft, published, archived
+  type        String    @default("blog") // blog, faq, guide, page
+  authorId    String    @map("author_id")
+  featuredImage String? @map("featured_image")
+  seoTitle    String?   @map("seo_title")
+  seoDescription String? @map("seo_description")
+  publishedAt DateTime? @map("published_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  // Relations
+  author User @relation(fields: [authorId], references: [id])
+
+  @@map("content")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  title     String
+  message   String
+  type      String   // lead, subscription, system, marketing
+  channel   String   // email, sms, whatsapp, push
+  status    String   @default("sent") // sent, delivered, failed, read
+  metadata  Json?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// Indexes for performance
+// Add these as raw SQL in migration files
